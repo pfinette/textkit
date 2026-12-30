@@ -31,6 +31,47 @@ import XCTest
         }
     }
 
+    func testCleanMarkdownEditing() {
+        let previous = UserDefaults.standard.object(forKey: "cleanMarkdown")
+        defer { UserDefaults.standard.set(previous, forKey: "cleanMarkdown") }
+        CleanMarkdown.enabled = true
+        let tv = MarkdownTextView(usingTextLayoutManager: false)
+        tv.setUp(font: .systemFont(ofSize: 16), scrolls: false)
+        let styler = MarkdownStyler(look())
+        let lm = tv.layoutManager!
+        lm.delegate = styler
+        tv.textStorage?.delegate = styler
+        tv.presentsLinks = true
+        tv.enableCleanMarkdown()
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        w.contentView = tv
+        w.makeFirstResponder(tv)
+        let source = "A **bold** ==mark== `**literal**` [site](https://example.org) \\*escaped*"
+        tv.string = source
+        func hidden(_ part: String) -> Bool {
+            lm.ensureLayout(for: tv.textContainer!)
+            let i = (source as NSString).range(of: part).location
+            return lm.propertyForGlyph(at: lm.glyphIndexForCharacter(at: i)).contains(.null)
+        }
+        tv.setSelectedRange(NSMakeRange(10, 0))
+        XCTAssertTrue(hidden("**bold"))
+        XCTAssertTrue(hidden("==mark"))
+        XCTAssertTrue(hidden("`**"))
+        XCTAssertFalse(hidden("**literal"))
+        XCTAssertFalse(hidden("*escaped"))
+        tv.deleteBackward(nil)
+        XCTAssertEqual(tv.selectedRange().location, 8)
+        XCTAssertFalse(hidden("**bold"))
+        w.makeFirstResponder(nil)
+        XCTAssertTrue(hidden("**bold"))
+        CleanMarkdown.enabled = false
+        XCTAssertFalse(hidden("**bold"))
+        XCTAssertTrue(hidden("https"))
+        CleanMarkdown.enabled = true
+        XCTAssertTrue(hidden("**bold"))
+        XCTAssertEqual(tv.string, source)
+    }
+
     func testUnclosedBracketsBeforeALink() {
         let s = NSTextStorage(), styler = MarkdownStyler(look())
         s.delegate = styler

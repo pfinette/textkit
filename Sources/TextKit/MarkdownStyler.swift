@@ -16,7 +16,11 @@ extension NSString {
 /// Styles Markdown in place for a writing column, with heading marks hanging in the gutter.
 /// Restyles the edited lines after every edit, plus a line on each side.
 /// Every mark lives on one line, so that covers everything an edit can change.
-public final class MarkdownStyler: NSObject, NSTextStorageDelegate {
+public final class MarkdownStyler: NSObject, NSTextStorageDelegate, NSLayoutManagerDelegate {
+    public func layoutManager(_ lm: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>, properties: UnsafePointer<NSLayoutManager.GlyphProperty>, characterIndexes: UnsafePointer<Int>, font: NSFont, forGlyphRange range: NSRange) -> Int {
+        InlineLink.render(lm, glyphs: glyphs, properties: properties, indexes: characterIndexes, font: font, range: range)
+    }
+
     public struct Look {
         let body: NSFont
         let font: (CGFloat, NSFont.Weight) -> NSFont
@@ -47,11 +51,6 @@ public final class MarkdownStyler: NSObject, NSTextStorageDelegate {
     private static let table = re("^\\|.*$", .anchorsMatchLines)
     private static let list = re("^[ \\t]*([-*+] |[0-9]+\\. )", .anchorsMatchLines)
     private static let quote = re("^(> )", .anchorsMatchLines)
-    private static let code = re("`([^`\\n]+)`")
-    private static let bold = re("\\*\\*([^*\\n]+?)\\*\\*")
-    private static let italic = re("(?<![*\\w])\\*([^*\\s][^*\\n]*?)\\*(?![*\\w])|(?<![_\\w])_([^_\\s][^_\\n]*?)_(?![_\\w])")
-    private static let link = re("\\[([^\\[\\]\\n]+)\\]\\(([^)\\s]+)\\)")
-
     private static func re(_ pattern: String, _ options: NSRegularExpression.Options = []) -> NSRegularExpression {
         try! NSRegularExpression(pattern: pattern, options: options)
     }
@@ -130,33 +129,7 @@ public final class MarkdownStyler: NSObject, NSTextStorageDelegate {
             dim(ns.lineRange(for: m.range))
         }
 
-        // Inline marks. Code claims its range first so nothing styles inside it.
-        for m in Self.code.matches(in: text, range: area) where free(m.range) {
-            s.addAttributes([.backgroundColor: look.quiet], range: m.range)
-            dim(NSRange(location: m.range.location, length: 1))
-            dim(NSRange(location: NSMaxRange(m.range) - 1, length: 1))
-            claimed.add(in: m.range)
-        }
-        for m in Self.link.matches(in: text, range: area) where free(m.range) {
-            let label = m.range(at: 1)
-            dim(m.range)
-            s.addAttribute(.foregroundColor, value: look.ink, range: label)
-            if let url = URL(string: ns.substring(with: m.range(at: 2))) {
-                s.addAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: look.soft, .linkURL: url], range: label)
-            }
-            claimed.add(in: m.range)
-        }
-        for (regex, trait) in [(Self.bold, NSFontTraitMask.boldFontMask), (Self.italic, .italicFontMask)] {
-            for m in regex.matches(in: text, range: area) where free(m.range) {
-                let inner = m.range(at: 1).location != NSNotFound ? m.range(at: 1) : m.range(at: 2)
-                s.enumerateAttribute(.font, in: inner) { value, r, _ in
-                    guard let f = value as? NSFont else { return }
-                    s.addAttribute(.font, value: NSFontManager.shared.convert(f, toHaveTrait: trait), range: r)
-                }
-                dim(NSRange(location: m.range.location, length: inner.location - m.range.location))
-                dim(NSRange(location: NSMaxRange(inner), length: NSMaxRange(m.range) - NSMaxRange(inner)))
-            }
-        }
+        Self.styleInline(s, area: area, claimed: claimed, ink: look.ink, soft: look.soft, quiet: look.quiet)
 
         // Bare URLs and emails get a dotted underline.
         for m in Self.detector?.matches(in: text, range: area) ?? [] where free(m.range) {
@@ -168,5 +141,57 @@ public final class MarkdownStyler: NSObject, NSTextStorageDelegate {
         s.fixAttributes(in: area)
         let tv = textView
         MainActor.assumeIsolated { tv?.needsDisplay = true }
+    }
+
+    public static func styleInline(_ s: NSTextStorage, area: NSRange, claimed: NSMutableIndexSet,
+                                   ink: NSColor, soft: NSColor, quiet: NSColor,
+                                   codeFont: NSFont? = nil, highlights: Bool = true,
+                                   acceptsLink: (URL) -> Bool = { _ in true }) {
+        let text = s.string
+        func free(_ range: NSRange) -> Bool { !claimed.intersects(in: range) }
+        func pair(_ m: NSTextCheckingResult, _ width: Int) -> Bool {
+            let start = NSMakeRange(m.range.location, width)
+            let end = NSMakeRange(NSMaxRange(m.range) - width, width)
+            guard free(start), free(end) else { return false }
+            CleanMarkdown.mark(s, span: m.range, width: width)
+            for r in [start, end] {
+                s.addAttribute(.foregroundColor, value: soft, range: r)
+                claimed.add(in: r)
+            }
+            return true
+        }
+        for m in CleanMarkdown.code.matches(in: text, range: area) where free(m.range) {
+            guard pair(m, m.range(at: 1).length) else { continue }
+            if let codeFont { s.addAttribute(.font, value: codeFont, range: m.range) }
+            s.addAttribute(.backgroundColor, value: quiet, range: m.range)
+            claimed.add(in: m.range)
+        }
+        for m in InlineLink.pattern.matches(in: text, range: area) where free(m.range) {
+            let label = m.range(at: 1)
+            guard let url = URL(string: (text as NSString).substring(with: m.range(at: 2))), acceptsLink(url) else {
+                claimed.add(in: m.range)
+                continue
+            }
+            InlineLink.mark(s, match: m)
+            s.addAttribute(.foregroundColor, value: soft, range: m.range)
+            s.addAttributes([.foregroundColor: ink, .underlineStyle: NSUnderlineStyle.thick.rawValue,
+                             .underlineColor: NSColor.caret, .linkURL: url], range: label)
+            claimed.add(in: m.range)
+        }
+        if highlights {
+            for m in CleanMarkdown.highlight.matches(in: text, range: area) where pair(m, 2) {
+                s.addAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.28), range: m.range(at: 1))
+            }
+        }
+        let both: NSFontTraitMask = [.boldFontMask, .italicFontMask]
+        for (regex, trait, width) in [(CleanMarkdown.boldItalic, both, 3), (CleanMarkdown.bold, .boldFontMask, 2), (CleanMarkdown.italic, .italicFontMask, 1)] {
+            for m in regex.matches(in: text, range: area) where pair(m, width) {
+                let inner = NSMakeRange(m.range.location + width, m.range.length - 2 * width)
+                s.enumerateAttributes(in: inner) { attributes, r, _ in
+                    guard let f = attributes[.font] as? NSFont, free(r) else { return }
+                    s.addAttribute(.font, value: NSFontManager.shared.convert(f, toHaveTrait: trait), range: r)
+                }
+            }
+        }
     }
 }
