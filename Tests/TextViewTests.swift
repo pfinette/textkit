@@ -31,6 +31,21 @@ import XCTest
         }
     }
 
+    func testUnclosedBracketsBeforeALink() {
+        let s = NSTextStorage(), styler = MarkdownStyler(look())
+        s.delegate = styler
+        s.replaceCharacters(in: NSRange(location: 0, length: 0),
+                            with: String(repeating: "[", count: 8000) + "[site](https://example.org)")
+        XCTAssertNil(s.attribute(.linkURL, at: 1, effectiveRange: nil))
+        XCTAssertEqual(s.attribute(.linkURL, at: 8001, effectiveRange: nil) as? URL, URL(string: "https://example.org"))
+    }
+
+    func testStylingRangeIncludesTheSplitLine() {
+        let text = "a\nb\nc\nd\ne" as NSString
+        XCTAssertEqual(text.substring(with: text.stylingRange(around: NSRange(location: 3, length: 1))), "b\nc\nd\n")
+        XCTAssertEqual(text.substring(with: text.stylingRange(around: NSRange(location: 8, length: 0))), "e")
+    }
+
     func testCaretFitsTheLettersOnEveryKindOfLine() {
         let tv = PlainTextView(usingTextLayoutManager: false), styler = MarkdownStyler(look())
         tv.setUp(font: .monospacedSystemFont(ofSize: 16, weight: .regular), scrolls: true)

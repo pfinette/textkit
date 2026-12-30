@@ -30,6 +30,12 @@ final class ListEditTests: XCTestCase {
         XCTAssertEqual(enter("intro\n  - nested|"), "intro\n  - nested\n  - |")
     }
 
+    func testNonASCIIDigitsStayPlainText() {
+        XCTAssertNil(enter("١. abc|"))
+        XCTAssertNil(enter("1２) abc|"))
+        XCTAssertNil(tab("١. abc|"))
+    }
+
     func testContinuesNumbers() {
         XCTAssertEqual(enter("1. first|"), "1. first\n2. |")
         XCTAssertEqual(enter("  9) ninth|"), "  9) ninth\n  10) |")

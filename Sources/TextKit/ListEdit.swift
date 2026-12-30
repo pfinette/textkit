@@ -16,7 +16,7 @@ public struct Edit: Equatable, Sendable {
 /// Return and Tab on list and quote lines. Plain text in, one replacement out, so it tests without a view.
 public enum ListEdit {
     /// Indent, then `-`, `*`, `+`, `1.` or `1)`, an optional task box, and the space after.
-    private static let item = try! NSRegularExpression(pattern: #"^([ \t]*)(?:([-*+])|(\d{1,9})([.)]))( \[[ xX]\])?[ \t]+"#)
+    private static let item = try! NSRegularExpression(pattern: #"^([ \t]*)(?:([-*+])|([0-9]{1,9})([.)]))( \[[ xX]\])?[ \t]+"#)
     private static let quote = try! NSRegularExpression(pattern: #"^[ \t]*(?:>[ \t]?)+"#)
 
     /// Return at `caret`. Continues the list or quote, splitting the line at the caret,

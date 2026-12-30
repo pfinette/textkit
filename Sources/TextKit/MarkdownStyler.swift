@@ -1,5 +1,18 @@
 import AppKit
 
+extension NSString {
+    /// Includes both sides of an inserted line break and the next line for paragraph attributes.
+    public func stylingRange(around edit: NSRange) -> NSRange {
+        guard edit.location <= length, edit.length <= length - edit.location else {
+            return NSRange(location: 0, length: length)
+        }
+        let start = lineRange(for: edit).location
+        var end = NSMaxRange(lineRange(for: NSRange(location: NSMaxRange(edit), length: 0)))
+        if end < length { end = NSMaxRange(lineRange(for: NSRange(location: end, length: 0))) }
+        return NSRange(location: start, length: end - start)
+    }
+}
+
 /// Styles Markdown in place for a writing column, with heading marks hanging in the gutter.
 /// Restyles the edited lines after every edit, plus a line on each side.
 /// Every mark lives on one line, so that covers everything an edit can change.
@@ -32,12 +45,12 @@ public final class MarkdownStyler: NSObject, NSTextStorageDelegate {
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     private static let heading = re("^(#{1,5}) ", .anchorsMatchLines)
     private static let table = re("^\\|.*$", .anchorsMatchLines)
-    private static let list = re("^[ \\t]*([-*+] |\\d+\\. )", .anchorsMatchLines)
+    private static let list = re("^[ \\t]*([-*+] |[0-9]+\\. )", .anchorsMatchLines)
     private static let quote = re("^(> )", .anchorsMatchLines)
     private static let code = re("`([^`\\n]+)`")
     private static let bold = re("\\*\\*([^*\\n]+?)\\*\\*")
     private static let italic = re("(?<![*\\w])\\*([^*\\s][^*\\n]*?)\\*(?![*\\w])|(?<![_\\w])_([^_\\s][^_\\n]*?)_(?![_\\w])")
-    private static let link = re("\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)")
+    private static let link = re("\\[([^\\[\\]\\n]+)\\]\\(([^)\\s]+)\\)")
 
     private static func re(_ pattern: String, _ options: NSRegularExpression.Options = []) -> NSRegularExpression {
         try! NSRegularExpression(pattern: pattern, options: options)
@@ -77,14 +90,9 @@ public final class MarkdownStyler: NSObject, NSTextStorageDelegate {
         let full = NSRange(location: 0, length: ns.length)
 
         // Reset the edited lines and the line after them, and match from the line before them.
-        var reset = full, area = full
-        if let e = edited, NSMaxRange(e) <= ns.length {
-            let lines = NSUnionRange(ns.lineRange(for: e), ns.lineRange(for: NSRange(location: NSMaxRange(e), length: 0)))
-            let lo = lines.location > 0 ? ns.lineRange(for: NSRange(location: lines.location - 1, length: 0)).location : 0
-            let hi = NSMaxRange(lines) < ns.length ? NSMaxRange(ns.lineRange(for: NSRange(location: NSMaxRange(lines), length: 0))) : NSMaxRange(lines)
-            reset = NSRange(location: lines.location, length: hi - lines.location)
-            area = NSRange(location: lo, length: hi - lo)
-        }
+        let reset = edited.map { ns.stylingRange(around: $0) } ?? full
+        let lo = reset.location > 0 ? ns.lineRange(for: NSRange(location: reset.location - 1, length: 0)).location : 0
+        let area = NSRange(location: lo, length: NSMaxRange(reset) - lo)
         s.setAttributes(base, range: reset)
 
         let dim: (NSRange) -> Void = { s.addAttribute(.foregroundColor, value: look.soft, range: $0) }
