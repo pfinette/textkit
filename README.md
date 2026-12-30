@@ -1,0 +1,13 @@
+# TextKit
+
+The text editor shared by nv, Threads, Satz, Dodo and Emailer. An `NSTextView` on Apple's TextKit 1, with what those apps used to copy from each other. It needs macOS 15 or later.
+
+- **`PlainTextView`**: plain-text setup, a key handler, link lookup, height for a given width, and a caret that fits the letters instead of the line.
+- **`MarkdownTextView`**: adds Return and Tab on lists and quotes, bold, italic and link commands, and ⌘-click on web and mail links.
+- **`MarkdownStyler`**: styles Markdown in place for a writing column. nv and Threads use it. The other apps bring their own styler.
+- **`ListEdit`** and **`Edit`**: the list logic as plain functions.
+- **`NSScrollView(around:)`**: a clear scroll view with a quiet scroll bar.
+
+Create a view with `usingTextLayoutManager: false`, then call `setUp(font:scrolls:)`.
+
+`swift test` runs the tests. Apps pin an exact version. A release is a tag with the date and no leading zeros, such as `2026.1.5`, because SwiftPM wants SemVer. For a second release on one day, apps pin its commit with `revision:`.
