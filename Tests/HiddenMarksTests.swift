@@ -145,7 +145,70 @@ import XCTest
         XCTAssertEqual(tv.string, "two " + t)
     }
 
+    func testDeletingToTheEndKeepsMarksPaired() {
+        let u = "](https://a.org/some/path)"
+        for act in [{ $0.deleteToEndOfParagraph(nil) }, { $0.deleteToEndOfLine(nil) }] as [(MarkdownTextView) -> Void] {
+            check("see [my |page\(u) now\nnext", "see [my |\(u)\nnext", act)
+            check("see |[my page\(u) now\nnext", "see |\nnext", act)
+            check("a |**bold** b [c\(u)", "a |", act)
+            check("plain |words\nnext", "plain |\nnext", act)
+        }
+        check("see [page\(u)|\nnext", "see [page\(u)|next") { $0.deleteToEndOfParagraph(nil) }
+    }
+
+    // MARK: Replacing
+
+    func testReplacingPartOfALinkKeepsItWhole() {
+        let u = "](https://a.org/some/path)", none = NSMakeRange(NSNotFound, 0)
+        let type: (MarkdownTextView) -> Void = { $0.insertText("X", replacementRange: none) }
+        check("|two [my| page\(u) z", "[X| page\(u) z", type)
+        check("see [my |page\(u) now| z", "see [my X|\(u) z", type)
+        check("|two [my page\(u) now| z", "X| z", type)
+        check("a |b **bold word** c| z", "a X| z", type)
+        // Inside one span, the new words take the place of the old.
+        check("see [|my page|\(u) z", "see [X|\(u) z", type)
+        check("see [my |page|\(u) z", "see [my X|\(u) z", type)
+        check("|two [my| page\(u) z", "\n|[ page\(u) z") { $0.insertNewline(nil) }
+        check("see [my |page\(u) now| z", "see [my \(u)\n| z") { $0.insertNewline(nil) }
+        check("see [page|\(u)", "see [page\(u)\n|") { $0.insertNewline(nil) }
+        check("- see [page|\(u)", "- see [page\(u)\n- |") { $0.insertNewline(nil) }
+        check("|two [my| page\(u) z", "[\t| page\(u) z") { $0.insertTab(nil) }
+        check("|two [my| page\(u) z", "[| page\(u) z") { $0.delete(nil) }
+        let tv = page("|two [my| page\(u) z")
+        tv.setMarkedText("¨", selectedRange: NSMakeRange(1, 0), replacementRange: none)
+        tv.insertText("ü", replacementRange: none)
+        XCTAssertEqual(tv.string, "[ü page\(u) z")
+    }
+
+    func testPastingOverPartOfALinkUndoesInOneStep() {
+        // A private pasteboard, so the test leaves the clipboard alone.
+        let pb = NSPasteboard(name: .init("TextKitTests-\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        func paste(_ tv: MarkdownTextView) {
+            tv.clearSelection(for: pb)
+            _ = tv.readSelection(from: pb)
+        }
+        let before = "two [my page](https://a.org) z", tv = page("|two [my| page](https://a.org) z")
+        tv.undoManager?.removeAllActions()
+        pb.clearContents()
+        paste(tv)
+        XCTAssertEqual(tv.string, before, "nothing to paste")
+        pb.setString("new", forType: .string)
+        paste(tv)
+        XCTAssertEqual(tv.string, "[new page](https://a.org) z")
+        tv.undoManager?.undo()
+        XCTAssertEqual(tv.string, before)
+    }
+
     // MARK: Underscores
+
+    func testUnderscoreBoldCanBeOff() {
+        let s = NSTextStorage(string: "a __b__ **c**", attributes: [.font: NSFont.systemFont(ofSize: 16)])
+        MarkdownStyler.styleInline(s, area: NSMakeRange(0, s.length), claimed: NSMutableIndexSet(), ink: .black, soft: .gray, quiet: .lightGray, underscoreBold: false)
+        func bold(_ i: Int) -> Bool { (s.attribute(.font, at: i, effectiveRange: nil) as! NSFont).fontDescriptor.symbolicTraits.contains(.bold) }
+        XCTAssertFalse(bold(4))
+        XCTAssertTrue(bold(10))
+    }
 
     func testUnderscoresInNamesAndAddressesStay() {
         for t in ["https://docs.python.org/3/library/__main__.html ok", "https://en.wikipedia.org/wiki/_Foo_/x ok", "see https://a.org/x__y__z ok",

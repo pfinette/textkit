@@ -145,7 +145,7 @@ public final class MarkdownStyler: NSObject, NSTextStorageDelegate, NSLayoutMana
 
     public static func styleInline(_ s: NSTextStorage, area: NSRange, claimed: NSMutableIndexSet,
                                    ink: NSColor, soft: NSColor, quiet: NSColor,
-                                   codeFont: NSFont? = nil, highlights: Bool = true,
+                                   codeFont: NSFont? = nil, highlights: Bool = true, underscoreBold: Bool = true,
                                    acceptsLink: (URL) -> Bool = { _ in true }) {
         let text = s.string
         func free(_ range: NSRange) -> Bool { !claimed.intersects(in: range) }
@@ -189,7 +189,7 @@ public final class MarkdownStyler: NSObject, NSTextStorageDelegate, NSLayoutMana
         for (matches, trait, width) in [(CleanMarkdown.boldItalic.matches(in: text, range: area), both, 3),
                                         (CleanMarkdown.bold.matches(in: text, range: area), .boldFontMask, 2),
                                         (CleanMarkdown.italic.matches(in: text, range: area), .italicFontMask, 1)] {
-            for m in matches where pair(m, width) {
+            for m in matches where (underscoreBold || width != 2 || (text as NSString).character(at: m.range.location) != 95) && pair(m, width) {
                 let inner = NSMakeRange(m.range.location + width, m.range.length - 2 * width)
                 s.enumerateAttributes(in: inner) { attributes, r, _ in
                     guard let f = attributes[.font] as? NSFont, free(r) else { return }

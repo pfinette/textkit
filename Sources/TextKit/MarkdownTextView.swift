@@ -25,6 +25,8 @@ open class MarkdownTextView: PlainTextView {
     }
 
     open override func insertNewline(_ sender: Any?) {
+        clearSelection()
+        leaveLink()
         if !apply(caret.flatMap { ListEdit.newline(in: string, at: $0) }) { super.insertNewline(sender) }
     }
 
@@ -295,17 +297,90 @@ open class MarkdownTextView: PlainTextView {
         if !erase(backward: false, word: true) { super.deleteWordForward(sender) }
     }
 
+    open override func delete(_ sender: Any?) {
+        if selectedRange().length == 0 || !erase(backward: true, word: false) { super.delete(sender) }
+    }
+
+    /// The characters of the line on screen that holds character `i`.
+    private func screenLine(at i: Int) -> NSRange? {
+        guard let lm = layoutManager, i >= 0, i < (string as NSString).length else { return nil }
+        var line = NSRange()
+        lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: i), effectiveRange: &line)
+        return lm.characterRange(forGlyphRange: line, actualGlyphRange: nil)
+    }
+
+    /// The caret, where deleting to the end of a line has to mind hidden marks.
+    private var eraser: Int? { presentsLinks ? caret : nil }
+
     open override func deleteToBeginningOfLine(_ sender: Any?) {
-        let r = selectedRange()
-        if presentsLinks, !hasMarkedText(), r.length == 0, r.location > 0, let lm = layoutManager {
-            var line = NSRange()
-            lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: r.location - 1), effectiveRange: &line)
-            let start = lm.characterRange(forGlyphRange: line, actualGlyphRange: nil).location
-            // At the start of a line, the character before belongs to the line above.
-            let newline = (string as NSString).character(at: r.location - 1) == 10
-            if !newline, eraseVisible(NSMakeRange(start, r.location - start)) { return }
-        }
+        // At the start of a line, the character before belongs to the line above.
+        if let p = eraser, p > 0, (string as NSString).character(at: p - 1) != 10, let line = screenLine(at: p - 1),
+           eraseVisible(NSMakeRange(line.location, p - line.location)) { return }
         super.deleteToBeginningOfLine(sender)
+    }
+
+    open override func deleteToEndOfLine(_ sender: Any?) {
+        if let p = eraser, let line = screenLine(at: p), eraseVisible(NSMakeRange(p, min(NSMaxRange(line), paragraphEnd(p)) - p)) { return }
+        super.deleteToEndOfLine(sender)
+    }
+
+    open override func deleteToEndOfParagraph(_ sender: Any?) {
+        if let p = eraser, eraseVisible(NSMakeRange(p, paragraphEnd(p) - p)) { return }
+        super.deleteToEndOfParagraph(sender)
+    }
+
+    /// The end of the paragraph holding `i`, before its line break.
+    private func paragraphEnd(_ i: Int) -> Int {
+        var end = 0
+        (string as NSString).getParagraphStart(nil, end: nil, contentsEnd: &end, for: NSMakeRange(i, 0))
+        return max(i, end)
+    }
+
+    // MARK: Replacing a selection
+
+    /// Deletes a selection that crosses a hidden mark, so what replaces it can't take half a pair along.
+    private func clearSelection() {
+        let r = selectedRange()
+        guard presentsLinks, r.length > 0, !hasMarkedText(), selectedRanges.count == 1,
+              hiddenRuns(touching: r).contains(where: { NSIntersectionRange($0, r).length > 0 }) else { return }
+        _ = eraseVisible(r)
+    }
+
+    /// Before a paste, and only when there is text to paste.
+    func clearSelection(for pasteboard: NSPasteboard) {
+        if isEditable, pasteboard.string(forType: .string) != nil { clearSelection() }
+    }
+
+    /// At either edge of a link's words, a line break goes outside the link. Within them it would end the link.
+    private func leaveLink() {
+        guard presentsLinks, let p = caret, let s = textStorage else { return }
+        if let close = InlineLink.run(InlineLink.hidden, at: p, in: s), close.length > 1 {
+            setSelectedRange(NSMakeRange(NSMaxRange(close), 0))
+        } else if let open = InlineLink.run(InlineLink.hidden, at: p - 1, in: s), open.length == 1 {
+            setSelectedRange(NSMakeRange(open.location, 0))
+        }
+    }
+
+    open override func insertText(_ string: Any, replacementRange: NSRange) {
+        // Tab names the selection as its range.
+        let selection = selectedRange(), replaces = replacementRange.location == NSNotFound || (selection.length > 0 && replacementRange == selection)
+        if replaces { clearSelection() }
+        super.insertText(string, replacementRange: replaces ? NSMakeRange(NSNotFound, 0) : replacementRange)
+    }
+
+    open override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        if replacementRange.location == NSNotFound { clearSelection() }
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    }
+
+    open override func paste(_ sender: Any?) {
+        clearSelection(for: .general)
+        super.paste(sender)
+    }
+
+    open override func pasteAsPlainText(_ sender: Any?) {
+        clearSelection(for: .general)
+        super.pasteAsPlainText(sender)
     }
 
     open override func mouseDown(with event: NSEvent) {
