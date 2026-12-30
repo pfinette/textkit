@@ -149,10 +149,11 @@ public final class MarkdownStyler: NSObject, NSTextStorageDelegate, NSLayoutMana
                                    acceptsLink: (URL) -> Bool = { _ in true }) {
         let text = s.string
         func free(_ range: NSRange) -> Bool { !claimed.intersects(in: range) }
+        let addresses = NSMutableIndexSet()
         func pair(_ m: NSTextCheckingResult, _ width: Int) -> Bool {
             let start = NSMakeRange(m.range.location, width)
             let end = NSMakeRange(NSMaxRange(m.range) - width, width)
-            guard free(start), free(end) else { return false }
+            guard free(start), free(end), !addresses.intersects(in: start), !addresses.intersects(in: end) else { return false }
             CleanMarkdown.mark(s, span: m.range, width: width)
             for r in [start, end] {
                 s.addAttribute(.foregroundColor, value: soft, range: r)
@@ -178,14 +179,17 @@ public final class MarkdownStyler: NSObject, NSTextStorageDelegate, NSLayoutMana
                              .underlineColor: NSColor.caret, .linkURL: url], range: label)
             claimed.add(in: m.range)
         }
+        for m in CleanMarkdown.bare.matches(in: text, range: area) where free(m.range) { addresses.add(in: m.range) }
         if highlights {
             for m in CleanMarkdown.highlight.matches(in: text, range: area) where pair(m, 2) {
                 s.addAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.28), range: m.range(at: 1))
             }
         }
         let both: NSFontTraitMask = [.boldFontMask, .italicFontMask]
-        for (regex, trait, width) in [(CleanMarkdown.boldItalic, both, 3), (CleanMarkdown.bold, .boldFontMask, 2), (CleanMarkdown.italic, .italicFontMask, 1)] {
-            for m in regex.matches(in: text, range: area) where pair(m, width) {
+        for (matches, trait, width) in [(CleanMarkdown.boldItalic.matches(in: text, range: area), both, 3),
+                                        (CleanMarkdown.bold.matches(in: text, range: area), .boldFontMask, 2),
+                                        (CleanMarkdown.italic.matches(in: text, range: area), .italicFontMask, 1)] {
+            for m in matches where pair(m, width) {
                 let inner = NSMakeRange(m.range.location + width, m.range.length - 2 * width)
                 s.enumerateAttributes(in: inner) { attributes, r, _ in
                     guard let f = attributes[.font] as? NSFont, free(r) else { return }

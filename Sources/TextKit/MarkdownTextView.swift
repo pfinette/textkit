@@ -148,7 +148,11 @@ open class MarkdownTextView: PlainTextView {
     }
 
     open override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
-        defer { if !stillSelecting { refreshMarks() } }
+        defer {
+            let now = selectedRange()
+            if now.length == 0 { anchor = now.location } else if anchor != now.location, anchor != NSMaxRange(now) { anchor = nil }
+            if !stillSelecting { refreshMarks() }
+        }
         guard presentsLinks, ranges.count == 1, let s = textStorage, !hasMarkedText() else {
             super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
             return
@@ -199,39 +203,109 @@ open class MarkdownTextView: PlainTextView {
         if !crossLink(backward: true) { super.moveLeft(sender) }
     }
 
-    private func eraseEdge(backward: Bool) -> Bool {
-        let selection = selectedRange()
-        guard presentsLinks, !hasMarkedText(), selection.length == 0, let s = textStorage else { return false }
-        let p = selection.location
-        // Reveal a hidden pair before deleting either mark.
+    // MARK: Selecting with ⇧
 
-        if clean, let mark = InlineLink.run(CleanMarkdown.delimiter, at: backward ? p-1 : p, in: s), !revealed.contains(mark) {
+    /// The end of the selection that stays put, when known.
+    private var anchor: Int?
+    /// The last selection set here. AppKit doesn't know its anchor.
+    private var extended: NSRange?
+
+    /// AppKit selects from the start of the line when it meets a null glyph, so near hidden marks this extends the selection.
+    private func extend(backward: Bool, word: Bool) -> Bool {
+        guard presentsLinks, !hasMarkedText(), selectedRanges.count == 1 else { return false }
+        let r = selectedRange(), fixed = anchor ?? (backward ? NSMaxRange(r) : r.location)
+        let active = fixed == r.location ? NSMaxRange(r) : r.location
+        let to = visibleEdge(from: active, backward: backward, word: word)
+        guard r == extended || !hiddenRuns(touching: NSMakeRange(min(active, to), abs(active - to))).isEmpty else { return false }
+        // With only hidden marks left between the ends, the selection is empty.
+        let between = NSMakeRange(min(fixed, to), abs(fixed - to))
+        let covered = hiddenRuns(touching: between).reduce(0) { $0 + NSIntersectionRange($1, between).length }
+        select(from: fixed, to: covered == between.length ? fixed : to)
+        return true
+    }
+
+    private func select(from fixed: Int, to: Int) {
+        setSelectedRange(NSMakeRange(min(fixed, to), abs(fixed - to)))
+        anchor = fixed
+        extended = selectedRange()
+        scrollRangeToVisible(NSMakeRange(to, 0))
+    }
+
+    /// ⇧↑ and ⇧↓ shrink a selection made by `extend`. AppKit would grow its other end.
+    private func shrink(up: Bool, _ move: () -> Void) -> Bool {
+        let r = selectedRange()
+        guard r.length > 0, r == extended, let fixed = anchor, up == (fixed == r.location) else { return false }
+        setSelectedRange(NSMakeRange(up ? NSMaxRange(r) : r.location, 0))
+        move()
+        select(from: fixed, to: selectedRange().location)
+        return true
+    }
+
+    open override func moveRightAndModifySelection(_ sender: Any?) {
+        if !extend(backward: false, word: false) { super.moveRightAndModifySelection(sender) }
+    }
+
+    open override func moveLeftAndModifySelection(_ sender: Any?) {
+        if !extend(backward: true, word: false) { super.moveLeftAndModifySelection(sender) }
+    }
+
+    open override func moveWordRightAndModifySelection(_ sender: Any?) {
+        if !extend(backward: false, word: true) { super.moveWordRightAndModifySelection(sender) }
+    }
+
+    open override func moveWordLeftAndModifySelection(_ sender: Any?) {
+        if !extend(backward: true, word: true) { super.moveWordLeftAndModifySelection(sender) }
+    }
+
+    open override func moveUpAndModifySelection(_ sender: Any?) {
+        if !shrink(up: true, { super.moveUp(sender) }) { super.moveUpAndModifySelection(sender) }
+    }
+
+    open override func moveDownAndModifySelection(_ sender: Any?) {
+        if !shrink(up: false, { super.moveDown(sender) }) { super.moveDownAndModifySelection(sender) }
+    }
+
+    // MARK: Deleting
+
+    private func erase(backward: Bool, word: Bool) -> Bool {
+        guard presentsLinks, !hasMarkedText(), selectedRanges.count == 1 else { return false }
+        let r = selectedRange(), p = r.location
+        if r.length > 0 { return eraseVisible(r) }
+        // The first ⌫ at a hidden pair only reveals it.
+        if !word, clean, let s = textStorage, let mark = InlineLink.run(CleanMarkdown.delimiter, at: backward ? p - 1 : p, in: s), !revealed.contains(mark) {
             return crossLink(backward: backward)
         }
-        guard let gap = InlineLink.run(InlineLink.hidden, at: backward ? p-1 : p, in: s) else {
-            let index = backward ? p-1 : p
-            guard index >= 0, index < s.length, s.attribute(InlineLink.label, at: index, effectiveRange: nil) != nil,
-                  let link = InlineLink.Target(s, selection: NSMakeRange(index,0), create: false),
-                  link.title.count == 1 else { return false }
-            return apply(Edit(range: link.range, text: "", caret: link.range.location), named: "Delete Link")
-        }
-        let i = backward ? gap.location-1 : NSMaxRange(gap)
-        guard i >= 0, i < s.length else { return true }
-        if let other = InlineLink.run(InlineLink.hidden, at: i, in: s) {
-            setSelectedRange(NSMakeRange(backward ? other.location : NSMaxRange(other),0))
-            return true
-        }
-        var r = (s.string as NSString).rangeOfComposedCharacterSequence(at: i)
-        if let link = InlineLink.Target(s, selection: NSMakeRange(i,0), create: false), r == link.words { r = link.range }
-        return apply(Edit(range: r, text: "", caret: r.location), named: "Delete")
+        let to = visibleEdge(from: p, backward: backward, word: word)
+        return eraseVisible(NSMakeRange(min(p, to), abs(p - to)))
     }
 
     open override func deleteBackward(_ sender: Any?) {
-        if !eraseEdge(backward: true) { super.deleteBackward(sender) }
+        if !erase(backward: true, word: false) { super.deleteBackward(sender) }
     }
 
     open override func deleteForward(_ sender: Any?) {
-        if !eraseEdge(backward: false) { super.deleteForward(sender) }
+        if !erase(backward: false, word: false) { super.deleteForward(sender) }
+    }
+
+    open override func deleteWordBackward(_ sender: Any?) {
+        if !erase(backward: true, word: true) { super.deleteWordBackward(sender) }
+    }
+
+    open override func deleteWordForward(_ sender: Any?) {
+        if !erase(backward: false, word: true) { super.deleteWordForward(sender) }
+    }
+
+    open override func deleteToBeginningOfLine(_ sender: Any?) {
+        let r = selectedRange()
+        if presentsLinks, !hasMarkedText(), r.length == 0, r.location > 0, let lm = layoutManager {
+            var line = NSRange()
+            lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: r.location - 1), effectiveRange: &line)
+            let start = lm.characterRange(forGlyphRange: line, actualGlyphRange: nil).location
+            // At the start of a line, the character before belongs to the line above.
+            let newline = (string as NSString).character(at: r.location - 1) == 10
+            if !newline, eraseVisible(NSMakeRange(start, r.location - start)) { return }
+        }
+        super.deleteToBeginningOfLine(sender)
     }
 
     open override func mouseDown(with event: NSEvent) {
@@ -241,6 +315,8 @@ open class MarkdownTextView: PlainTextView {
         } else {
             if presentsLinks { hideLink() }
             super.mouseDown(with: event)
+            // After a drag, ⇧ and an arrow grow the selection on the arrow's side, as in AppKit.
+            if selectedRange().length > 0 { anchor = nil }
             guard presentsLinks, event.clickCount == 1, selectedRange().length == 0,
                   url(at: event) != nil, let lm = layoutManager, let tc = textContainer else { return }
             let pt = convert(event.locationInWindow, from: nil)

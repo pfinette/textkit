@@ -1,13 +1,33 @@
 import AppKit
 
+/// Finds pairs within a line. A mark that never closes takes the rest of its line and is left out,
+/// so the marks after it aren't each searched to the end of the line again.
+public struct LinePattern: Sendable {
+    private let patterns: [NSRegularExpression]
+    /// The group that is only there when the pair closes.
+    private let words: Int
+
+    init(_ patterns: [String], words: Int) {
+        self.patterns = patterns.map { try! NSRegularExpression(pattern: $0) }
+        self.words = words
+    }
+
+    public func matches(in text: String, range: NSRange) -> [NSTextCheckingResult] {
+        patterns.flatMap { $0.matches(in: text, range: range) }.filter { $0.range(at: words).location != NSNotFound }
+    }
+}
+
 /// A delimiter stores its span length, positive at the start and negative at the end.
 /// Relative lengths stay valid when a paragraph moves or the text before it changes.
 public enum CleanMarkdown {
     public static let code = try! NSRegularExpression(pattern: #"(`+)(?!`)([^\n]*?[^`\n])\1(?!`)"#)
-    public static let bold = try! NSRegularExpression(pattern: #"(\*\*|__)(?=\S)([^\n]+?)(?<=\S)\1"#)
+    public static let bold = LinePattern([#"(\*\*)(?=\S)(?:([^\n]+?)(?<=\S)\1|[^\n]*)"#,
+                                          #"(?<![\p{L}\p{N}_\\])(__)(?=\S)(?:([^\n]+?)(?<=\S)\1(?![\p{L}\p{N}_])|[^\n]*)"#], words: 2)
     public static let italic = try! NSRegularExpression(pattern: #"(?<![*\w\\])\*(?![*\s])([^*\n]*(?:\*\*[^*\n]+\*\*[^*\n]*)*)(?<![\s*])\*(?![*\w])|(?<![_\w\\])_(?![_\s])([^_\n]+)(?<!\s)_(?![_\w])"#)
     public static let boldItalic = try! NSRegularExpression(pattern: #"\*\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*\*"#)
-    public static let highlight = try! NSRegularExpression(pattern: #"(?<![=\p{L}\p{N}])==(?=[^\s=])([^\n]*?)(?<=[^\s=])==(?![=\p{L}\p{N}])"#)
+    public static let highlight = LinePattern([#"(?<![=\p{L}\p{N}])==(?=[^\s=])(?:([^\n]*?)(?<=[^\s=])==(?![=\p{L}\p{N}])|[^\n]*)"#], words: 1)
+    /// Addresses hold underscores that aren't marks.
+    static let bare = try! NSRegularExpression(pattern: #"(?<![\w(<])https?://[^\s<>)\]*]*[^\s<>)\]*_=.,;:!?'"]"#)
 
     static let delimiter = NSAttributedString.Key("TextKit.delimiter")
     static let scope = NSAttributedString.Key("TextKit.formatted")
@@ -20,6 +40,8 @@ public enum CleanMarkdown {
         let text = storage.string as NSString
         guard start.location == 0 || text.character(at: start.location-1) != 92,
               text.character(at: end.location-1) != 92 else { return }
+        // Underscores in pairs are often part of a name, such as __init__, so they stay on screen.
+        guard width != 2 || text.character(at: start.location) != 95 else { return }
         storage.addAttribute(scope, value: true, range: span)
         storage.addAttribute(delimiter, value: span.length, range: start)
         storage.addAttribute(delimiter, value: -span.length, range: end)

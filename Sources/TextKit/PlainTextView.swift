@@ -40,6 +40,7 @@ open class PlainTextView: NSTextView {
         } else {
             textContainerInset = .zero
             textContainer?.lineFragmentPadding = 0
+            textContainer?.size.height = .greatestFiniteMagnitude
         }
         insertionPointColor = .caret
         self.font = font
@@ -50,8 +51,10 @@ open class PlainTextView: NSTextView {
     public func fittingHeight(width: CGFloat) -> CGFloat {
         guard let lm = layoutManager, let tc = textContainer else { return 0 }
         let own = tc.size
-        tc.size = NSSize(width: width, height: .greatestFiniteMagnitude)
-        defer { tc.size = own }
+        // A new size lays out the whole text again, so keep it when the width is the view's own.
+        let resizes = own.width != width || own.height < 1e6
+        if resizes { tc.size = NSSize(width: width, height: .greatestFiniteMagnitude) }
+        defer { if resizes { tc.size = own } }
         lm.ensureLayout(for: tc)
         return ceil(lm.usedRect(for: tc).height) + textContainerInset.height * 2
     }
