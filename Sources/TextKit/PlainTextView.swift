@@ -1,5 +1,14 @@
 import AppKit
 
+extension NSColor {
+    /// The blue every app's cursor has. Text fields set it with `.tint(Color(.caret))`.
+    public static let caret = NSColor(name: nil) { a in
+        a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0x74 / 255, green: 0xC5 / 255, blue: 0xEA / 255, alpha: 1)
+            : NSColor(srgbRed: 0x2B / 255, green: 0x9B / 255, blue: 0xD3 / 255, alpha: 1)
+    }
+}
+
 extension NSAttributedString.Key {
     /// The URL a click on this text opens. Set by the styler, never saved.
     public static let linkURL = NSAttributedString.Key("linkURL")
@@ -32,6 +41,7 @@ open class PlainTextView: NSTextView {
             textContainerInset = .zero
             textContainer?.lineFragmentPadding = 0
         }
+        insertionPointColor = .caret
         self.font = font
         bodyFont = font
     }
